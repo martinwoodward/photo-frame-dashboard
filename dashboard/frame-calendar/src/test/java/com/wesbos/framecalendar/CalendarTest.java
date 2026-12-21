@@ -63,7 +63,7 @@ public class CalendarTest {
         assertNull(print.appointment(last.plusDays(1)));
     }
 
-    @Test public void printPlannerPrefersLongestAllDayEventThenLongestTimedEvent() {
+    @Test public void printPlannerChoosesLongestEventPerDay() {
         LocalDate day = LocalDate.of(2026, 12, 4);
         ZonedDateTime start = day.atStartOfDay(LONDON);
         Event holiday = new Event("Holiday", "", "", start.minusDays(1), start.plusDays(2), true, 0);
@@ -79,7 +79,7 @@ public class CalendarTest {
                 Arrays.asList(meeting, birthday, workshop, conference, call, holiday));
         assertEquals("Birthday", print.appointment(day.minusDays(2)));
         assertEquals("Holiday", print.appointment(day.minusDays(1)));
-        assertEquals("Holiday", print.appointment(day));
+        assertEquals("00:00 Conference", print.appointment(day));
         assertEquals("Continues: Conference", print.appointment(day.plusDays(3)));
         assertEquals("10:00 Workshop", print.appointment(day.plusDays(6)));
     }

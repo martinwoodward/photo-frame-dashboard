@@ -95,9 +95,9 @@ Tap **Print** next to Settings and choose **3 months** or **6 months**. The PDF
 starts with the current month in the calendar's configured time zone, even when
 you are browsing another month. It aligns month columns by weekday, shades
 weekends, and fits on a single A4 page with narrow margins: portrait for three
-months, landscape for six. Each date shows the longest all-day event, or the
-longest timed event if there are no all-day events. Long titles are shortened
-to fit their cells. The app warns before using saved or incomplete feed data.
+months, landscape for six. Each date shows only its longest-duration event,
+preferring an all-day event if durations tie. Long titles are shortened to fit
+their cells. The app warns before using saved or incomplete feed data.
 
 The frame then shows a QR code and a link such as http://192.168.x.x:8765/….
 Open it on a phone or laptop on the same Wi-Fi network and print the PDF from

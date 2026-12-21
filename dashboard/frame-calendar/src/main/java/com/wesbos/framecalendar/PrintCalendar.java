@@ -15,8 +15,8 @@ import java.util.Map;
 final class PrintCalendar {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.UK);
     private static final Comparator<Event> PRINT_ORDER = Comparator
-            .comparing((Event event) -> !event.allDay)
-            .thenComparing(PrintCalendar::duration, Comparator.reverseOrder())
+            .comparing(PrintCalendar::duration, Comparator.reverseOrder())
+            .thenComparing((Event event) -> !event.allDay)
             .thenComparing(event -> event.start.toInstant());
     final YearMonth first, last;
     final int months, rows;
