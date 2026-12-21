@@ -46,6 +46,7 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.mozilla.geckoview.GeckoResult;
@@ -90,6 +91,10 @@ public class MainActivity extends Activity {
         }
     };
     private ValueAnimator wakeFade;
+    private static final int PDF_SHARE_MINUTES = 10;
+    private PdfShareServer pdfShare;
+    private AlertDialog pdfShareDialog;
+    private final Runnable pdfShareExpiry = this::stopPdfShare;
     private final Runnable retryPanel = () -> {
         panelRetryScheduled = false;
         if (!extensionReady || session == null || !session.isOpen()) return;
@@ -275,6 +280,7 @@ public class MainActivity extends Activity {
         monthTitle = text("", 23);
         toolbar.addView(monthTitle, new LinearLayout.LayoutParams(0, -2, 1));
         iconButton(toolbar, R.drawable.mdi_reload, "Reload", () -> { loadCalendars(); loadPanel(); });
+        iconButton(toolbar, R.drawable.ic_print, "Print calendar", this::printOptions);
         iconButton(toolbar, R.drawable.mdi_cog, "Settings", this::controls);
         calendar = new CalendarView(this);
         left.addView(calendar, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -459,6 +465,136 @@ public class MainActivity extends Activity {
         wakeFade.start();
     }
 
+    private void printOptions() {
+        if (!clockReady) {
+            Toast.makeText(this, "Wait for the date and time to sync before printing", Toast.LENGTH_LONG).show();
+            return;
+        }
+        ZoneId printZone = zone;
+        YearMonth first = YearMonth.now(printZone);
+        DateTimeFormatter label = DateTimeFormatter.ofPattern("MMM yyyy", Locale.UK);
+        String from = first.format(label);
+        String[] choices = {"3 months  (" + from + " - " + first.plusMonths(2).format(label) + ")",
+                "6 months  (" + from + " - " + first.plusMonths(5).format(label) + ")"};
+        new AlertDialog.Builder(this).setTitle("Print calendar")
+                .setItems(choices, (dialog, choice) -> preparePrint(first, choice == 0 ? 3 : 6, printZone))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void preparePrint(YearMonth first, int months, ZoneId printZone) {
+        AlertDialog preparing = new AlertDialog.Builder(this).setTitle("Preparing calendar")
+                .setMessage("Checking appointments in your connected calendars...")
+                .setNegativeButton("Cancel", null).show();
+        int request = generation;
+        Future<?> task = worker.submit(() -> {
+            CalendarStore.Result result = new CalendarStore(this, prefs).loadForPrint(
+                    first.atDay(1), first.plusMonths(months).atDay(1), printZone);
+            CalendarPdf document = new CalendarPdf(new PrintCalendar(first, months, printZone, result.events));
+            byte[] pdf;
+            try {
+                pdf = document.render();
+            } catch (IOException | RuntimeException error) {
+                android.util.Log.w("FrameCalendar", "Calendar PDF failed: " + error.getClass().getSimpleName());
+                pdf = null;
+            }
+            byte[] rendered = pdf;
+            handler.post(() -> {
+                if (isDestroyed() || !preparing.isShowing()) return;
+                preparing.dismiss();
+                if (!active) return;
+                if (rendered == null) {
+                    Toast.makeText(this, "Could not create the calendar PDF. Try again.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (request != generation || !clockReady || !first.equals(YearMonth.now(zone))) {
+                    Toast.makeText(this, "The calendar changed. Tap Print to try again.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (result.notices.isEmpty()) sharePdf(rendered, document.fileName());
+                else new AlertDialog.Builder(this).setTitle("Some appointments may be missing")
+                        .setMessage(android.text.TextUtils.join("\n", result.notices))
+                        .setPositiveButton("Continue", (dialog, choice) -> sharePdf(rendered, document.fileName()))
+                        .setNegativeButton("Cancel", null).show();
+            });
+        });
+        preparing.setOnDismissListener(dialog -> task.cancel(false));
+    }
+
+    private void sharePdf(byte[] pdf, String fileName) {
+        stopPdfShare();
+        PdfShareServer server;
+        try {
+            java.net.InetAddress address = PdfShareServer.lanAddress();
+            if (address == null) {
+                Toast.makeText(this, "Connect the frame to Wi-Fi to print from another device", Toast.LENGTH_LONG).show();
+                return;
+            }
+            server = new PdfShareServer(pdf, fileName, address);
+        } catch (IOException error) {
+            android.util.Log.w("FrameCalendar", "PDF share failed: " + error.getClass().getSimpleName());
+            Toast.makeText(this, "Could not share the PDF on the network. Try again.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        pdfShare = server;
+        String url = server.url();
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(24, 16, 24, 8);
+        android.widget.ImageView qr = new android.widget.ImageView(this);
+        android.graphics.Bitmap code = qrCode(url, 300);
+        if (code != null) {
+            qr.setImageBitmap(code);
+            qr.setContentDescription("QR code for the calendar PDF link");
+            content.addView(qr, new LinearLayout.LayoutParams(300, 300));
+        }
+        TextView address = text(url, 18);
+        address.setTextIsSelectable(true);
+        address.setGravity(Gravity.CENTER);
+        address.setPadding(0, 12, 0, 8);
+        content.addView(address);
+        TextView help = text("Scan the code or type the address on a phone or laptop on this Wi-Fi network, "
+                + "then print the PDF from that device. The link stops working when you close this window "
+                + "or after " + PDF_SHARE_MINUTES + " minutes.", 13);
+        help.setGravity(Gravity.CENTER);
+        content.addView(help);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Print from another device")
+                .setView(content).setPositiveButton("Done", null).create();
+        dialog.setOnDismissListener(closed -> {
+            if (pdfShare == server) stopPdfShare();
+            else server.stop();
+        });
+        pdfShareDialog = dialog;
+        dialog.show();
+        handler.postDelayed(pdfShareExpiry, PDF_SHARE_MINUTES * 60_000L);
+    }
+
+    private static android.graphics.Bitmap qrCode(String text, int size) {
+        try {
+            java.util.Map<com.google.zxing.EncodeHintType, Object> hints =
+                    new java.util.EnumMap<>(com.google.zxing.EncodeHintType.class);
+            hints.put(com.google.zxing.EncodeHintType.MARGIN, 2);
+            com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size, hints);
+            int[] pixels = new int[size * size];
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) pixels[y * size + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
+            }
+            return android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.RGB_565);
+        } catch (com.google.zxing.WriterException error) {
+            return null;
+        }
+    }
+
+    private void stopPdfShare() {
+        handler.removeCallbacks(pdfShareExpiry);
+        PdfShareServer server = pdfShare;
+        pdfShare = null;
+        if (server != null) server.stop();
+        AlertDialog dialog = pdfShareDialog;
+        pdfShareDialog = null;
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+    }
     private void controls() {
         new AlertDialog.Builder(this).setTitle("Frame Calendar")
                 .setItems(new String[]{"Connections and time zone", "Screensaver delay", "Android settings", "Wi-Fi settings",
@@ -714,6 +850,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         unregisterReceiver(systemEvents);
         if (wakeFade != null) wakeFade.cancel();
+        stopPdfShare();
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();
         if (session != null) session.close();

@@ -30,6 +30,60 @@ public class CalendarTest {
         assertEquals(4, new CalendarLayout(YearMonth.of(2026, 2), Collections.emptyList(), LONDON).weeks);
     }
 
+    @Test public void printPlannerAlignsWeekdaysAcrossMonthsAndYears() {
+        YearMonth december = YearMonth.of(2026, 12);
+        PrintCalendar quarter = new PrintCalendar(december, 3, LONDON, Collections.emptyList());
+        PrintCalendar halfYear = new PrintCalendar(december, 6, LONDON, Collections.emptyList());
+        assertEquals(YearMonth.of(2027, 2), quarter.last);
+        assertEquals(YearMonth.of(2027, 5), halfYear.last);
+        assertEquals(1, PrintCalendar.offset(december)); // Tuesday
+        assertEquals(4, PrintCalendar.offset(YearMonth.of(2027, 1))); // Friday
+        assertEquals(0, PrintCalendar.offset(YearMonth.of(2027, 2))); // Monday
+        assertEquals(35, quarter.rows);
+        assertEquals(36, halfYear.rows);
+    }
+
+    @Test public void printPlannerKeepsOnlySelectedDaysInTheDisplayZone() {
+        LocalDate first = LocalDate.of(2026, 12, 1), last = LocalDate.of(2027, 5, 31);
+        ZonedDateTime midnight = first.atStartOfDay(LONDON);
+        Event trip = new Event("Trip", "", "", midnight.minusDays(1), midnight.plusDays(2), true, 0);
+        ZonedDateTime appointment = last.atTime(22, 30).atZone(LONDON);
+        Event meeting = new Event("Evening appointment", "", "", appointment, appointment.plusHours(1), false, 1);
+        ZoneId otherZone = ZoneId.of("Asia/Tokyo");
+        Event duplicate = new Event(meeting.title, "", "", appointment.withZoneSameInstant(otherZone),
+                meeting.end.withZoneSameInstant(otherZone), false, 0);
+        Event outside = new Event("June", "", "", appointment.plusDays(1), meeting.end.plusDays(1), false, 0);
+        PrintCalendar print = new PrintCalendar(YearMonth.from(first), 6, LONDON,
+                Arrays.asList(meeting, duplicate, trip, outside));
+        assertNull(print.appointment(first.minusDays(1)));
+        assertEquals("Trip", print.appointment(first));
+        assertEquals("Trip", print.appointment(first.plusDays(1)));
+        assertNull(print.appointment(first.plusDays(2)));
+        assertEquals("22:30 Evening appointment", print.appointment(last));
+        assertNull(print.appointment(last.plusDays(1)));
+    }
+
+    @Test public void printPlannerPrefersLongestAllDayEventThenLongestTimedEvent() {
+        LocalDate day = LocalDate.of(2026, 12, 4);
+        ZonedDateTime start = day.atStartOfDay(LONDON);
+        Event holiday = new Event("Holiday", "", "", start.minusDays(1), start.plusDays(2), true, 0);
+        Event birthday = new Event("Birthday", "", "", start.minusDays(2), start, true, 0);
+        Event conference = new Event("Conference", "", "", start, start.plusDays(5).plusHours(12), false, 1);
+        Event meeting = new Event("Meeting", "", "", start.plusDays(3).plusHours(9),
+                start.plusDays(3).plusHours(10), false, 0);
+        Event workshop = new Event("Workshop", "", "", start.plusDays(6).plusHours(10),
+                start.plusDays(6).plusHours(14), false, 0);
+        Event call = new Event("Call", "", "", start.plusDays(6).plusHours(9),
+                start.plusDays(6).plusHours(10), false, 1);
+        PrintCalendar print = new PrintCalendar(YearMonth.from(day), 3, LONDON,
+                Arrays.asList(meeting, birthday, workshop, conference, call, holiday));
+        assertEquals("Birthday", print.appointment(day.minusDays(2)));
+        assertEquals("Holiday", print.appointment(day.minusDays(1)));
+        assertEquals("Holiday", print.appointment(day));
+        assertEquals("Continues: Conference", print.appointment(day.plusDays(3)));
+        assertEquals("10:00 Workshop", print.appointment(day.plusDays(6)));
+    }
+
     @Test public void allDayEndIsExclusiveAndSpansCrossWeekBoundary() throws Exception {
         List<Event> events = parse(event("UID:trip\r\nDTSTART;VALUE=DATE:20261204\r\nDTEND;VALUE=DATE:20261209\r\nSUMMARY:Trip\r\n"));
         assertEquals(1, events.size());

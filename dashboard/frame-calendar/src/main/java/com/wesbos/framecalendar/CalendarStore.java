@@ -66,17 +66,25 @@ final class CalendarStore {
     }
 
     Result load(LocalDate from, LocalDate to, ZoneId zone) {
+        return load(from, to, zone, true);
+    }
+
+    Result loadForPrint(LocalDate from, LocalDate to, ZoneId zone) {
+        return load(from, to, zone, false);
+    }
+
+    private Result load(LocalDate from, LocalDate to, ZoneId zone, boolean reportUnconfigured) {
         Result result = new Result();
         accessToken = null;
         for (int source = 0; source < KEYS.length; source++) {
             String url = prefs.getString(KEYS[source], "").trim();
             if (url.isEmpty()) {
-                result.notices.add(NAMES[source] + ": connect in Settings");
+                if (reportUnconfigured) result.notices.add(NAMES[source] + ": connect in Settings");
                 continue;
             }
             File cache = new File(context.getFilesDir(), "calendar-" + source + "-" + hash(url));
             try {
-                String body = url.startsWith("ha:") ? homeAssistant(url.substring(3), from, to)
+                String body = url.startsWith("ha:") ? homeAssistant(url.substring(3), from, to, zone)
                         : request(url, null, null);
                 List<Event> events = parse(body, url, from, to, zone, source);
                 try (FileOutputStream out = new FileOutputStream(cache)) {
@@ -122,7 +130,7 @@ final class CalendarStore {
         return result;
     }
 
-    private String homeAssistant(String entity, LocalDate from, LocalDate to) throws IOException, JSONException {
+    private String homeAssistant(String entity, LocalDate from, LocalDate to, ZoneId zone) throws IOException, JSONException {
         if (!entity.matches("calendar\\.[a-z0-9_]+")) throw new IOException("Invalid calendar entity");
         URL panel = new URL(prefs.getString("ha_url", ""));
         String server = panel.getProtocol() + "://" + panel.getAuthority();
@@ -132,8 +140,8 @@ final class CalendarStore {
                     + "&client_id=" + encode(auth.getString("clientId"));
             accessToken = new JSONObject(request(server + "/auth/token", form, null)).getString("access_token");
         }
-        return request(server + "/api/calendars/" + entity + "?start=" + encode(from + "T00:00:00")
-                + "&end=" + encode(to + "T00:00:00"), null, accessToken);
+        return request(server + "/api/calendars/" + entity + "?start=" + encode(from.atStartOfDay(zone).toOffsetDateTime().toString())
+                + "&end=" + encode(to.atStartOfDay(zone).toOffsetDateTime().toString()), null, accessToken);
     }
 
     private static String encode(String value) throws IOException {

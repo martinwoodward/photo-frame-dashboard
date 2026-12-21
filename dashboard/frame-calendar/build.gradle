@@ -30,6 +30,7 @@ dependencies {
     // Firefox 144 raised the minimum to Android 8; 143 is the final Android 6 engine.
     implementation 'org.mozilla.geckoview:geckoview:143.0.20251003115653'
     implementation 'net.sf.biweekly:biweekly:0.6.8'
+    implementation 'com.google.zxing:core:3.5.3'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
     testImplementation 'junit:junit:4.13.2'
 }
